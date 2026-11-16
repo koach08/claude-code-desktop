@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('api', {
   switchMode: (sessionId, newMode) => ipcRenderer.invoke('switch-mode', { sessionId, newMode }),
   sendInput: (sessionId, input) => ipcRenderer.invoke('send-input', { sessionId, input }),
   wakeSession: (sessionId) => ipcRenderer.invoke('wake-session', { sessionId }),
+  tabStates: () => ipcRenderer.invoke('tab-states'),
+  setAttentionCount: (n) => ipcRenderer.invoke('set-attention-count', n),
   getTabPdf: (sessionId) => ipcRenderer.invoke('get-tab-pdf', { sessionId }),
   setTabPdf: (sessionId, on) => ipcRenderer.invoke('set-tab-pdf', { sessionId, on }),
   getTabConnectors: (sessionId) => ipcRenderer.invoke('get-tab-connectors', { sessionId }),

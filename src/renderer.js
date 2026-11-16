@@ -66,6 +66,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   startAutoSave();
   startTabClassify();
+  startWaiting();     // 左の「あなた待ち」・Cmd+K・Dock の数
 });
 
 function startAutoSave() {
@@ -4852,3 +4853,119 @@ async function openHistory() {
   const b = document.getElementById('sb-history');
   if (b) b.addEventListener('click', openHistory);
 })();
+
+// ── あなた待ち・Cmd+K・Dock の数 (2026-11-16 本人「タブが多いと探しにくい」) ──
+// 許可・選択を待っているタブ (main が状態を知っている) と、見ていない間に返事が来たタブ
+// (.tab-badge が付いたもの) を左メニューのいちばん上に集める。押すとそのタブへ移る。
+// Cmd+K はタブの名前・フォルダで探して移る。Dock のアイコンには待っている数を出す。
+let tabStatesById = new Map();
+let lastAttentionCount = -1;
+
+function waitingTabs() {
+  const out = [];
+  tabs.forEach((t, id) => {
+    if (id === activeId) return;
+    const state = tabStatesById.get(id);
+    const badge = t.tabEl && t.tabEl.querySelector('.tab-badge.visible');
+    if (state === 'permission') out.push({ id, t, why: '許可・選択を待っています', rank: 0 });
+    else if (badge) out.push({ id, t, why: badge.classList.contains('approval') ? '許可を待っています' : '返事が来ました', rank: badge.classList.contains('approval') ? 0 : 1 });
+  });
+  return out.sort((a, b) => a.rank - b.rank);
+}
+
+function renderWaiting() {
+  const host = document.getElementById('sb-waiting');
+  const list = waitingTabs();
+  if (host) {
+    host.textContent = '';
+    host.hidden = !list.length;
+    if (list.length) {
+      const head = document.createElement('div');
+      head.className = 'sbw-head';
+      head.textContent = `🔔 あなた待ち ${list.length}`;
+      host.appendChild(head);
+      for (const w of list) {
+        const row = document.createElement('button');
+        row.type = 'button';
+        row.className = 'sbw-row' + (w.rank === 0 ? ' urgent' : '');
+        const name = document.createElement('span');
+        name.className = 'sbw-name';
+        name.textContent = w.t.session.name || '(名前なし)';
+        const why = document.createElement('span');
+        why.className = 'sbw-why';
+        why.textContent = w.why;
+        row.append(name, why);
+        row.addEventListener('click', () => switchTab(w.id));
+        host.appendChild(row);
+      }
+    }
+  }
+  if (list.length !== lastAttentionCount && window.api.setAttentionCount) {
+    lastAttentionCount = list.length;
+    window.api.setAttentionCount(list.length).catch(() => {});
+  }
+}
+
+function openTabJump() {
+  const wrap = document.getElementById('tab-jump');
+  const input = document.getElementById('tab-jump-input');
+  const listEl = document.getElementById('tab-jump-list');
+  if (!wrap || !input || !listEl) return;
+  let sel = 0;
+  let rows = [];
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    const waiting = new Set(waitingTabs().map((w) => w.id));
+    rows = [...tabs.entries()]
+      .filter(([, t]) => !q || `${t.session.name || ''} ${t.session.cwd || ''}`.toLowerCase().includes(q))
+      .sort((a, b) => (waiting.has(b[0]) - waiting.has(a[0])))
+      .slice(0, 40);
+    sel = Math.min(sel, Math.max(0, rows.length - 1));
+    listEl.textContent = '';
+    rows.forEach(([id, t], i) => {
+      const r = document.createElement('div');
+      r.className = 'tj-row' + (i === sel ? ' sel' : '') + (id === activeId ? ' current' : '');
+      const n = document.createElement('span');
+      n.className = 'tj-name';
+      n.textContent = `${waiting.has(id) ? '🔔 ' : ''}${t.session.name || '(名前なし)'}`;
+      const c = document.createElement('span');
+      c.className = 'tj-cwd';
+      c.textContent = (t.session.cwd || '').split('/').filter(Boolean).pop() || '';
+      r.append(n, c);
+      r.addEventListener('mousedown', (e) => { e.preventDefault(); go(i); });
+      listEl.appendChild(r);
+    });
+    if (!rows.length) { const e = document.createElement('div'); e.className = 'tj-empty'; e.textContent = '当てはまるタブはありません'; listEl.appendChild(e); }
+  };
+  const close = () => { wrap.hidden = true; input.onkeydown = null; input.oninput = null; };
+  const go = (i) => { const r = rows[i]; close(); if (r) switchTab(r[0]); };
+  input.value = '';
+  wrap.hidden = false;
+  draw();
+  input.focus();
+  input.oninput = () => { sel = 0; draw(); };
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(rows.length - 1, sel + 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(0, sel - 1); draw(); }
+    else if (e.key === 'Enter') { e.preventDefault(); go(sel); }
+    else if (e.key === 'Escape') { e.preventDefault(); close(); }
+  };
+  wrap.onmousedown = (e) => { if (e.target === wrap) close(); };
+}
+
+function startWaiting() {
+  if (typeof document === 'undefined' || !window.api || !window.api.tabStates) return;
+  const refresh = async () => {
+    try { tabStatesById = new Map((await window.api.tabStates()).map((x) => [x.id, x.state])); } catch (_) {}
+    renderWaiting();
+  };
+  setInterval(refresh, 3000);
+  setTimeout(refresh, 1500);
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key === 'k' || e.key === 'K')) {
+      e.preventDefault();
+      const wrap = document.getElementById('tab-jump');
+      if (wrap && !wrap.hidden) wrap.hidden = true; else openTabJump();
+    }
+  }, true);
+}

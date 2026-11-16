@@ -312,6 +312,17 @@
           permissionCard(ev);
           setBusy(true, 'あなたの許可を待っています');
           break;
+        case 'permission-resolved': {
+          // スマホ (koach os) から答えたとき。ここの札も閉じる
+          const card = st.perms.get(ev.requestId);
+          if (card && !card.classList.contains('done')) {
+            card.classList.add('done');
+            const acts = card.querySelector('.pc-actions');
+            if (acts) acts.innerHTML = `<span class="pc-done">${ev.allow ? 'スマホから許可しました' : 'スマホから止めました'}</span>`;
+          }
+          if (ev.allow) setBusy(true, '続けています');
+          break;
+        }
         case 'status':
           if (live && st.busy && ev.status && ev.status !== 'requesting') setBusy(true, ev.status);
           break;

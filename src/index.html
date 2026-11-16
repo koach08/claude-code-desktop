@@ -55,6 +55,12 @@
     <div id="shell">
 
     <!-- 左メニュー: プロジェクトで束ねた会話 (2026-09-23) -->
+    <div id="tab-jump" hidden>
+      <div id="tab-jump-box" role="dialog" aria-label="タブに移る">
+        <input id="tab-jump-input" type="text" placeholder="タブの名前・フォルダで探す (↑↓ で選んで Enter、Esc で閉じる)" autocomplete="off" spellcheck="false">
+        <div id="tab-jump-list"></div>
+      </div>
+    </div>
     <aside id="projbar">
       <div id="sb-head">
         <button id="sb-new" title="新しい会話 (Cmd+T)">＋ 新しい会話</button>
@@ -70,6 +76,7 @@
         <button class="sb-eng" data-eng="grok">Grok</button>
         <button class="sb-eng" data-eng="shell">端末</button>
       </div>
+      <div id="sb-waiting" hidden></div>
       <div id="sb-projects"></div>
       <button id="sb-history" title="閉じたタブ・再起動前の画面を読む/会話に戻る">🕘 過去の会話と画面</button>
       <div id="sb-foot">

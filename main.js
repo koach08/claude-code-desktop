@@ -528,6 +528,7 @@ function createChatSession(id, { cwd, name, conversationId, chat, deferred }) {
           appendBuf(`\n⚠ 許可待ち: ${ev.tool}\n`);
         } else if (ev.kind === 'result') {
           sessionData.busy = false;
+          sessionData.lastTurnEndAt = Date.now();   // スマホの一覧で「返事待ち」に出す
         }
         send(`chat-event-${id}`, ev);
       },
@@ -557,6 +558,7 @@ function createChatSession(id, { cwd, name, conversationId, chat, deferred }) {
     // 最初の発言で名前を付ける(画面側と同じ規則。台帳・左メニュー・Alfred の /tabs に効かせる)
     if (sessionData.name === '新しい会話') sessionData.name = t.replace(/\s+/g, ' ').slice(0, 28);
     sessionData.busy = true;
+    sessionData.lastTurnEndAt = 0;
     sessionData.lastOutputAt = Date.now();
     appendBuf(`\n› ${t}${atts.length ? ` [添付 ${atts.length} 件]` : ''}\n`);
     send(`chat-event-${id}`, { kind: 'user-text', text: t, images: (images || []).length, attachments: atts.map((x) => ({ title: x.title, url: x.url })) });
@@ -3321,6 +3323,7 @@ ipcMain.handle('office-open', async () => {
 // 外部ツール (Fleet View など) から「このセッションのタブを開いて」と呼ばれる入口。
 //   ariya://resume?session=<Claude Code の sessionId>&cwd=<作業フォルダ>&name=<表示名>
 //   ariya://new?cwd=<作業フォルダ>&mode=<claude|codex|gemini|grok|shell>
+//   bridgework://focus?tab=<タブの id>&session=<sessionId>  … koach os の一覧から。タブが無ければ会話で開き直す
 // macOS は起動済みインスタンスに open-url を届けるので single-instance lock は使わない
 // (入れると開発用の `npm start` が黙って起動しなくなる)。
 const DEEP_LINK_SCHEME = 'bridgework';
@@ -3345,6 +3348,12 @@ function parseDeepLink(url) {
     name: q.get('name') || '',
     conversationId: q.get('session') || q.get('conversationId') || '',
   };
+  if (action === 'focus') {
+    // koach os の一覧から「Bridgework で開く」。タブが無くなっていれば会話の id で開き直す
+    const tab = q.get('tab') || '';
+    if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(tab) && !req.conversationId) return null;
+    return { ...req, tabId: /^[A-Za-z0-9_.:-]{1,64}$/.test(tab) ? tab : '' };
+  }
   if (action === 'resume') return req.conversationId ? req : null;
   if (action === 'new') return req;
   return null;
@@ -3365,6 +3374,14 @@ function handleDeepLink(url) {
 
 function deliverDeepLink(req) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (req.action === 'focus') {
+    if (req.tabId && sessions.has(req.tabId)) {
+      mainWindow.webContents.send('open-session', { ...req, sessionId: req.tabId });
+      return;
+    }
+    if (!req.conversationId) return;
+    req = { ...req, action: 'resume' };
+  }
   if (req.action === 'resume') {
     // 同じ会話のタブが既にあるなら、新しく起こさずそのタブへ切り替える
     for (const [id, s] of sessions) {
@@ -3405,6 +3422,35 @@ let controlServer = null;
 // (窓から呼ばれたときは、見ている画面が無いこともあるため)。
 const controlJobs = new Map();
 const CONTROL_JOB_MAX = 40;
+
+// ── スマホ・ブラウザからタブを見て答える (src/bridge-live.js) ──
+// こちらから koach os に置きに行き、取りに行く。Mac の入口は開けない
+const bridgeLive = require('./src/bridge-live');
+let liveRunner = null;
+function startLive() {
+  // 確認用の起動は、本番と同じサーバーの一覧を上書きしてしまうので、行き先を明示したときだけ動かす
+  const override = process.env.BRIDGEWORK_LIVE_URL || '';
+  if (ISOLATED_DATA && !override) return;
+  try {
+    liveRunner = bridgeLive.startBridgeLive({
+      conn: () => { const c = hubConn(); return override ? { ...c, url: override } : c; },
+      snapshot: () => bridgeLive.buildSnapshot(sessions, sessionBuffers),
+      apply: (cmd) => bridgeLive.applyCommand(cmd, sessions, {
+        buffers: sessionBuffers,
+        notify: (tabId, ev) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(`chat-event-${tabId}`, ev); },
+      }),
+      app: app.getVersion(),
+      log: (line) => { try { fs.appendFileSync(path.join(SESSIONS_DIR, 'control.log'), `${new Date().toISOString()} ${line}\n`); } catch (_) {} },
+    });
+  } catch (e) { console.error('bridge-live:', e.message); }
+}
+
+// 左メニューの「あなた待ち」と Dock の数 (③ 2026-11-16)
+ipcMain.handle('tab-states', () => bridgeLive.statesOf(sessions, sessionBuffers));
+ipcMain.handle('set-attention-count', (_e, n) => {
+  try { app.setBadgeCount(Math.max(0, Math.min(99, Number(n) | 0))); } catch (_) {}
+  return true;
+});
 
 function startControl() {
   // 確認用の起動では窓口を開かない(鍵ファイル control.json とポートを本番と取り合うため)
@@ -3584,6 +3630,7 @@ app.whenReady().then(() => {
   timer = setInterval(saveSessionsSync, 10000);
   setTimeout(autoUpdateClisInBackground, 8000); // 起動を邪魔しないよう遅延実行
   startControl();  // 外から操作するための窓 (127.0.0.1 のみ)
+  startLive();     // タブの様子を koach os に置き、スマホからの返事を受け取る
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 app.on('before-quit', () => {
