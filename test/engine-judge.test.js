@@ -75,3 +75,10 @@ test('判定表に壊れた行が無い', () => {
     assert.ok(ENGINE_SIGNALS.some((s) => s.e === lane), `${lane} の signal が1本も無い`);
   }
 });
+
+// Cost-saving mode affects ambiguous tasks only; real Claude strengths remain intact.
+test('節約モードは判断材料なしだけ Codex を優先', () => {
+  assert.strictEqual(judgeEngine('あれをいい感じにしておいて', { preferCodex: true }).engine, 'codex');
+  assert.strictEqual(judgeEngine('論文を書きたい', { preferCodex: true }).engine, 'claude');
+  assert.strictEqual(judgeEngine('git status', { preferCodex: true }).engine, 'shell');
+});

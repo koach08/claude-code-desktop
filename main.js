@@ -805,40 +805,20 @@ ipcMain.handle('hub-transcribe', async (_e, { audioBuffer, mimeType }) => {
 // タイプ中のテキストからキーワードで最適な LLM プロバイダを1つ提案する。
 // 外部 API 不要のローカル判定なので、api-server が落ちていても必ず動く
 // (以前は /suggest-route への fetch 依存で、サーバー停止時に無反応=機能消失していた)。
-const HUB_ROUTE_RULES = [
-  // Research / academic → Claude (long context, nuanced)
-  { pattern: /論文|paper|研究|research|科研費|kakenhi|査読|review|執筆|draft/i, provider: 'claude', reason: '学術・研究はClaude' },
-  { pattern: /英語|English|IELTS|TOEFL|発音|pronunciation|SLA|言語教育/i, provider: 'claude', reason: '言語教育はClaude' },
-  { pattern: /設計|アーキテクチャ|リファクタ|architect|design|refactor/i, provider: 'claude', reason: '設計判断はClaude' },
-  // Fact-checking / search / citations → Perplexity
-  { pattern: /調べ|検索|search|事実|fact.?check|引用|cite|何年|いつ|統計|データ|採択率/i, provider: 'perplexity', reason: 'Web検索+引用はPerplexity' },
-  { pattern: /最新|ニュース|news|トレンド|trending|今年|2026/i, provider: 'perplexity', reason: '最新情報はPerplexity' },
-  { pattern: /誰|who|どこ|where|比較|compare|ランキング|ranking/i, provider: 'perplexity', reason: '事実照会はPerplexity' },
-  // Uncensored / sensitive → Venice
-  { pattern: /法的(に|な)|legal|著作権|copyright|訴訟|裁判|NSFW|ノーガード|本音|グレー/i, provider: 'venice', reason: 'フィルタなし相談はVenice' },
-  // Quick / simple → Groq (ultra-fast, free)
-  { pattern: /翻訳|translate|要約|summarize|explain|説明して|簡単に|手短に|ちょっと/i, provider: 'groq', reason: '即答はGroq（最速）' },
-  { pattern: /子(供|ども)|育児|子育て|料理|レシピ|recipe|天気|weather/i, provider: 'groq', reason: '日常の質問はGroq（速い＋無料）' },
-  // Long text / bulk → Gemini (free tier, 2M context)
-  { pattern: /全文|全体|まとめて|一括|bulk|長い|PDF|ページ/i, provider: 'gemini', reason: '大量テキストはGemini（無料枠大）' },
-];
-
-ipcMain.handle('hub-suggest-route', async (_e, { text }) => {
-  const t = String(text || '');
-  for (const rule of HUB_ROUTE_RULES) {
-    if (rule.pattern.test(t)) {
-      return { provider: rule.provider, reason: rule.reason, auto: true };
-    }
-  }
-  return null;
-});
+const { suggestProvider } = require('./api-server/ai-model-policy');
+ipcMain.handle('hub-suggest-route', async (_e, { text }) => suggestProvider(text));
 
 // ── ローカルなエンジン判別 (Claude Code / Codex / Gemini / Grok / ターミナル) ──
 // 判定表と判定関数は src/engine-judge.js に切り出してある(electron 非依存)。
 // テストから直接叩けるようにするためで、npm test が回帰を見張る。
 const { judgeEngine } = require('./src/engine-judge');
 
-ipcMain.handle('suggest-engine', async (_e, { task }) => judgeEngine(task));
+// Claude subscription usage credits and Hub API are billed separately.
+// When no task-specific signal is present, prefer the other paid CLI plan.
+// BRIDGE_PREFER_CLAUDE_DEFAULT=1 restores the old behavior.
+ipcMain.handle('suggest-engine', async (_e, { task }) => judgeEngine(task, {
+  preferCodex: process.env.BRIDGE_PREFER_CLAUDE_DEFAULT !== '1',
+}));
 
 // ── ボード表示 (#10 Phase2): タブを1案件のチームとして俯瞰する ──
 //

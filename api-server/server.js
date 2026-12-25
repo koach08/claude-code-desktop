@@ -1,6 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
+const { catalog, modelFor, migrateModel, suggestProvider, openAIChatOptions } = require('./ai-model-policy');
 
 const app = express();
 const PORT = process.env.PORT || 3900;
@@ -36,26 +37,22 @@ const PROVIDERS = {
     name: 'Claude',
     baseUrl: 'https://api.anthropic.com/v1/messages',
     keyEnv: 'ANTHROPIC_API_KEY',
-    defaultModel: 'claude-opus-5',
-    models: [
-      'claude-opus-5',
-      'claude-sonnet-5',
-      'claude-haiku-4-5',
-    ],
+    defaultModel: modelFor('claude', 'standard'),
+    models: [...new Set(Object.values(catalog.providers.claude))],
   },
   openai: {
     name: 'GPT',
     baseUrl: 'https://api.openai.com/v1/chat/completions',
     keyEnv: 'OPENAI_API_KEY',
-    defaultModel: 'gpt-4.1',
-    models: ['gpt-4.1', 'gpt-4.1-mini', 'gpt-4.1-nano', 'o3', 'o4-mini'],
+    defaultModel: modelFor('openai', 'quick'),
+    models: [...new Set(Object.values(catalog.providers.openai))],
   },
   venice: {
     name: 'Venice.ai',
     baseUrl: 'https://api.venice.ai/api/v1/chat/completions',
     keyEnv: 'VENICE_API_KEY',
     defaultModel: 'llama-3.3-70b',
-    models: ['llama-3.3-70b', 'deepseek-r1-671b', 'qwen-2.5-vl', 'dolphin-2.9.2'],
+    models: ['llama-3.3-70b', 'dolphin-2.9.2'],
   },
   gemini: {
     name: 'Gemini',
@@ -75,44 +72,15 @@ const PROVIDERS = {
     name: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1/chat/completions',
     keyEnv: 'GROQ_API_KEY',
-    defaultModel: 'llama-3.3-70b-versatile',
-    models: ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gemma2-9b-it', 'mixtral-8x7b-32768'],
+    defaultModel: modelFor('groq', 'standard'),
+    models: Object.values(catalog.providers.groq),
   },
 };
 
 // ══════════════════════════════════════
 // ── Smart Router ──
 // ══════════════════════════════════════
-const ROUTE_RULES = [
-  // Research / academic → Claude (long context, nuanced)
-  { pattern: /論文|paper|研究|research|科研費|kakenhi|査読|review|執筆|draft/i, provider: 'claude', reason: '学術・研究はClaude' },
-  { pattern: /英語|English|IELTS|TOEFL|発音|pronunciation|SLA|言語教育/i, provider: 'claude', reason: '言語教育はClaude' },
-  { pattern: /設計|アーキテクチャ|リファクタ|architect|design|refactor/i, provider: 'claude', reason: '設計判断はClaude' },
-
-  // Fact-checking / search / citations → Perplexity
-  { pattern: /調べ|検索|search|事実|fact.?check|引用|cite|何年|いつ|統計|データ|採択率/i, provider: 'perplexity', reason: 'Web検索+引用はPerplexity' },
-  { pattern: /最新|ニュース|news|トレンド|trending|今年|2026/i, provider: 'perplexity', reason: '最新情報はPerplexity' },
-  { pattern: /誰|who|どこ|where|比較|compare|ランキング|ranking/i, provider: 'perplexity', reason: '事実照会はPerplexity' },
-
-  // Uncensored / sensitive → Venice
-  { pattern: /法的(に|な)|legal|著作権|copyright|訴訟|裁判|NSFW|ノーガード|本音|グレー/i, provider: 'venice', reason: 'フィルタなし相談はVenice' },
-
-  // Quick / simple → Groq (ultra-fast, free)
-  { pattern: /翻訳|translate|要約|summarize|explain|説明して|簡単に|手短に|ちょっと/i, provider: 'groq', reason: '即答はGroq（最速）' },
-  { pattern: /子(供|ども)|育児|子育て|料理|レシピ|recipe|天気|weather/i, provider: 'groq', reason: '日常の質問はGroq（速い＋無料）' },
-
-  // Long text / bulk → Gemini (free tier, 2M context)
-  { pattern: /全文|全体|まとめて|一括|bulk|長い|PDF|ページ/i, provider: 'gemini', reason: '大量テキストはGemini（無料枠大）' },
-];
-
-function suggestProvider(text) {
-  for (const rule of ROUTE_RULES) {
-    if (rule.pattern.test(text)) {
-      return { provider: rule.provider, reason: rule.reason, auto: true };
-    }
-  }
-  return null;
-}
+// Shared policy handles suggestions (not an authorization to send data).
 
 // ── Route suggestion endpoint ──
 app.post('/suggest-route', auth, (req, res) => {
@@ -189,7 +157,10 @@ app.post('/chat', auth, async (req, res) => {
   const apiKey = process.env[cfg.keyEnv];
   if (!apiKey) return res.status(503).json({ error: `${cfg.name} API key not configured` });
 
-  const useModel = model || cfg.defaultModel;
+  const useModel = migrateModel(provider, model || cfg.defaultModel);
+  if (provider === 'venice' && /deepseek|qwen/i.test(useModel)) {
+    return res.status(400).json({ error: 'Model excluded by default data-governance policy' });
+  }
 
   // SSE headers
   res.setHeader('Content-Type', 'text/event-stream');
@@ -222,8 +193,7 @@ async function streamOpenAI(res, baseUrl, apiKey, model, messages, system, tempe
     messages: system ? [{ role: 'system', content: system }, ...messages] : messages,
     stream: true,
   };
-  if (temperature != null) body.temperature = temperature;
-  if (maxTokens) body.max_tokens = maxTokens;
+  Object.assign(body, openAIChatOptions(baseUrl, model, temperature, maxTokens));
 
   const upstream = await fetch(baseUrl, {
     method: 'POST',
@@ -277,7 +247,8 @@ async function streamClaude(res, apiKey, model, messages, system, temperature, m
     stream: true,
   };
   if (system) body.system = system;
-  if (temperature != null) body.temperature = temperature;
+  // Current Claude 5.x models may reject custom sampling arguments.
+  if (temperature != null && !/^claude-(haiku|sonnet|opus)-5/.test(model)) body.temperature = temperature;
 
   const upstream = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',

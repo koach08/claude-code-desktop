@@ -1,0 +1,89 @@
+{
+  "version": "2026-12-25.1",
+  "description": "Release-pinned shared API role catalog; no network lookup or cross-provider failover. Not a CLI subscription catalog.",
+  "providers": {
+    "claude": {
+      "quick": "claude-haiku-5-5",
+      "standard": "claude-sonnet-5-5",
+      "deep": "claude-opus-5-5",
+      "long": "claude-sonnet-5-5"
+    },
+    "openai": {
+      "quick": "gpt-6-luna",
+      "standard": "gpt-6.1-sol",
+      "deep": "gpt-6.3-astra",
+      "long": "gpt-6.1-sol"
+    },
+    "groq": {
+      "quick": "openai/gpt-oss-20b",
+      "standard": "openai/gpt-oss-120b"
+    }
+  },
+  "aliases": {
+    "openai": {
+      "gpt-4.1": "gpt-6-luna",
+      "gpt-4.1-2025-04-14": "gpt-6-luna",
+      "gpt-4.1-mini": "gpt-6-luna",
+      "gpt-4.1-mini-2025-04-14": "gpt-6-luna",
+      "gpt-4o": "gpt-6-luna",
+      "gpt-4o-2024-08-06": "gpt-6-luna",
+      "gpt-4o-2024-11-20": "gpt-6-luna",
+      "gpt-4o-mini": "gpt-6-luna",
+      "gpt-4o-mini-2024-07-18": "gpt-6-luna"
+    },
+    "groq": {
+      "llama-3.3-70b-versatile": "openai/gpt-oss-120b",
+      "llama-3.1-8b-instant": "openai/gpt-oss-20b"
+    }
+  },
+  "realtimeAliases": {
+    "gpt-realtime": "gpt-realtime-2.1",
+    "gpt-realtime-2025-08-28": "gpt-realtime-2.1",
+    "gpt-realtime-mini": "gpt-realtime-2.1-mini",
+    "gpt-realtime-mini-2025-12-15": "gpt-realtime-2.1-mini",
+    "gpt-4o-realtime": "gpt-realtime-2.1",
+    "gpt-4o-mini-realtime": "gpt-realtime-2.1-mini"
+  },
+  "lifecycle": [
+    {
+      "date": "2027-01-06",
+      "models": [
+        "tts-1",
+        "tts-1-hd",
+        "gpt-4o-mini-tts"
+      ],
+      "action": "Change API workflow; Realtime model cannot be used at /v1/audio/speech."
+    },
+    {
+      "date": "2027-01-14",
+      "models": [
+        "gpt-4o",
+        "gpt-4o-mini",
+        "gpt-4.1",
+        "gpt-4.1-mini"
+      ],
+      "action": "Use gpt-6-luna for routine and test quality."
+    },
+    {
+      "date": "2027-01-20",
+      "models": [
+        "gpt-realtime",
+        "gpt-realtime-mini",
+        "gpt-4o-realtime",
+        "gpt-4o-mini-realtime"
+      ],
+      "action": "Use realtimeAliases."
+    }
+  ],
+  "policy": {
+    "defaultExternalProvider": "explicit",
+    "sensitiveData": "Existing application-specific allowlist and approvals always take precedence. Never use keywords as proof of data classification. No automatic Venice or China-origin model.",
+    "billing": "CLI subscription extra usage and metered API usage are separate. Deep tier is explicit or existing app's budget-governed route."
+  },
+  "sources": [
+    "https://developers.openai.com/api/docs/deprecations",
+    "https://developers.openai.com/api/docs/models/gpt-6-luna",
+    "https://developers.openai.com/api/docs/guides/text-to-speech",
+    "https://console.groq.com/docs/deprecations"
+  ]
+}
