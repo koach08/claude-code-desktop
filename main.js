@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, shell, clipboard } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -192,6 +192,36 @@ function createMenu() {
           click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('menu-action', 'settings'); }
         },
         { type: 'separator' },
+        {
+          label: '作業計画を読み込む（プレビュー）...',
+          click: async () => {
+            try {
+              const picked = await dialog.showOpenDialog({
+                properties: ['openFile'],
+                filters: [{ name: 'Work plan preview JSON', extensions: ['json'] }]
+              });
+              if (picked.canceled || !picked.filePaths[0]) return;
+              const file = picked.filePaths[0];
+              if (fs.statSync(file).size > 1024 * 1024) throw new Error('Plan too large');
+              const { prepareHandoff } = require('./src/work-plan');
+              const result = prepareHandoff(JSON.parse(fs.readFileSync(file, 'utf8')));
+              if (result.action === 'wait') {
+                await dialog.showMessageBox({ type: 'info', title: '作業計画', message: '現在は着手しません', detail: result.reason, buttons: ['閉じる'] });
+                return;
+              }
+              const handoff = [result.title, 'Engine: ' + result.engine, 'Project: ' + result.project,
+                result.task, 'Acceptance: ' + result.gate, result.note].join('\n\n');
+              const answer = await dialog.showMessageBox({
+                type: 'info', title: '作業計画（実行しない）',
+                message: result.engine === 'claude' ? 'Claude Code への引き継ぎ' : 'Codex への引き継ぎ',
+                detail: handoff, buttons: ['閉じる', '引き継ぎをコピー'], defaultId: 0, cancelId: 0
+              });
+              if (answer.response === 1) clipboard.writeText(handoff);
+            } catch (_) {
+              await dialog.showMessageBox({ type: 'info', title: '作業計画', message: '有効なプレビューJSONを選択してください。', buttons: ['閉じる'] });
+            }
+          }
+        },
         {
           label: 'このアプリを Claude Code で編集',
           click: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('menu-action', 'edit-app-claude'); }
