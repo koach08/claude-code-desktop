@@ -117,6 +117,8 @@
       "main.js",
       "preload.js",
       "src/**/*",
+      "api-server/ai-model-catalog.json",
+      "api-server/ai-model-policy.js",
       "!src/**/*.map"
     ],
     "asar": true,
