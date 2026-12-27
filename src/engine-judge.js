@@ -49,7 +49,7 @@ const ENGINE_SIGNALS = [
   { e: 'claude', w: 1, why: '品質重視', re: /丁寧|品質|きちんと|レビューして|相談|方針|戦略|企画/ },
 ];
 
-function judgeEngine(task) {
+function judgeEngine(task, { preferCodex = false } = {}) {
   const t = String(task || '');
   const scores = { claude: 0, codex: 0, gemini: 0, grok: 0, shell: 0 };
   const hits = { claude: [], codex: [], gemini: [], grok: [], shell: [] };
@@ -60,11 +60,12 @@ function judgeEngine(task) {
   const top = ranked[0], second = ranked[1];
   const gap = scores[top] - scores[second];
 
-  // 何も引っかからなければ既定 = Claude Code(迷ったら品質側)。
+  // 明示的なシグナルは維持。材料のない場合だけ費用抑制モードで Codex を優先する。
   if (scores[top] === 0) {
+    const defaultEngine = preferCodex ? 'codex' : 'claude';
     return {
-      engine: 'claude', label: ENGINE_LABELS.claude,
-      reason: `決め手なし → 既定：${ENGINE_STRENGTHS.claude}`,
+      engine: defaultEngine, label: ENGINE_LABELS[defaultEngine],
+      reason: preferCodex ? '決め手なし → Claude の追加利用を抑えるため Codex を提案（利用枠は要確認）' : `決め手なし → 既定：${ENGINE_STRENGTHS.claude}`,
       confidence: 'low', hits: [], scores, runnerUp: null,
     };
   }

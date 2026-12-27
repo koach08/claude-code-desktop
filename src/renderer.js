@@ -2311,9 +2311,10 @@ document.addEventListener('DOMContentLoaded', () => {
     // Debounced route suggestion
     clearTimeout(routeDebounce);
     const text = e.target.value.trim();
-    if (text.length > 5) {
+    if (text.length > 5 && chatProvider !== 'llm-jp') {
       routeDebounce = setTimeout(async () => {
         const suggestion = await window.api.hubSuggestRoute(text);
+        if (chatProvider === 'llm-jp') return;
         const statusEl = document.getElementById('chat-status');
         if (suggestion && suggestion.provider !== chatProvider) {
           statusEl.innerHTML = `<span style="color:var(--yellow)">Smart Router: ${suggestion.reason} → </span><span style="color:var(--accent);cursor:pointer;text-decoration:underline;" id="route-accept">${suggestion.provider.toUpperCase()} に切替</span>`;
@@ -2330,6 +2331,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Clear
   document.getElementById('chat-clear-btn').addEventListener('click', () => {
+    if (chatStreaming) return;
     chatMessages = [];
     renderChatMessages();
   });
@@ -2356,8 +2358,11 @@ document.addEventListener('DOMContentLoaded', () => {
 
 async function initChatProviders() {
   const result = await window.api.hubProviders();
-  if (result && !result.error) {
-    chatProviders = result;
+  if (result) {
+    const { error, ...providers } = result;
+    chatProviders = providers;
+    const local = document.querySelector('[data-provider="llm-jp"]');
+    if (local) local.disabled = !providers['llm-jp']?.available;
     // Mark unavailable engines
     document.querySelectorAll('.chat-engine-btn').forEach(btn => {
       const p = chatProviders[btn.dataset.provider];
@@ -2369,7 +2374,21 @@ async function initChatProviders() {
 }
 
 function switchChatEngine(provider) {
+  if (chatStreaming) return;
+  if (provider === 'llm-jp' && !chatProviders['llm-jp']?.available) return;
+  if (provider !== chatProvider && (provider === 'llm-jp' || chatProvider === 'llm-jp')) {
+    if (voiceBusy) return;
+    const input = document.getElementById('chat-input');
+    if ((chatMessages.length || input.value.trim()) &&
+        !window.confirm('ローカルとクラウド間で履歴を共有しません。現在の会話・入力を消去して切り替えますか？')) return;
+    chatMessages = [];
+    input.value = '';
+    renderChatMessages();
+  }
   chatProvider = provider;
+  document.getElementById('chat-mic-btn').disabled = provider === 'llm-jp';
+  document.getElementById('chat-mic-btn').title = provider === 'llm-jp' ? 'ローカル音声認識は未対応' : '音声入力';
+  document.getElementById('chat-status').textContent = provider === 'llm-jp' ? 'ローカル専用・テキストのみ・クラウド転送なし' : '';
   document.querySelectorAll('.chat-engine-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.provider === provider);
   });
@@ -2380,6 +2399,7 @@ function switchChatEngine(provider) {
 function updateChatModelSelect() {
   const sel = document.getElementById('chat-model-select');
   sel.innerHTML = '';
+  chatModel = '';
   const p = chatProviders[chatProvider];
   if (p && p.models) {
     for (const m of p.models) {
@@ -2464,12 +2484,16 @@ async function sendChatMessage() {
   const input = document.getElementById('chat-input');
   const text = input.value.trim();
   if (!text || chatStreaming) return;
+  if (chatProvider === 'llm-jp' && !chatProviders['llm-jp']?.available) {
+    document.getElementById('chat-status').textContent = 'ローカルモデル未接続。クラウドには送信しません。';
+    return;
+  }
 
   // Add user message
   chatMessages.push({ role: 'user', content: text });
 
   // Add placeholder for assistant
-  const providerNames = { openai: 'GPT', claude: 'Claude', venice: 'Venice.ai', gemini: 'Gemini', perplexity: 'Perplexity', groq: 'Groq' };
+  const providerNames = { openai: 'GPT', claude: 'Claude', venice: 'Venice.ai', gemini: 'Gemini', perplexity: 'Perplexity', groq: 'Groq', 'llm-jp': 'LLM-jp (Local)' };
   chatMessages.push({
     role: 'assistant',
     content: '',
@@ -2598,6 +2622,7 @@ async function testChatConnection() {
 // ══════════════════════════════════════════════════
 
 let voiceRecorder = null;
+let voiceBusy = false;
 let voiceChunks = [];
 let voiceTargetInput = null; // which textarea to fill
 
@@ -2614,6 +2639,8 @@ function setupVoiceButton(btnId, targetInputId) {
 }
 
 async function startVoiceRecording(btn, targetInputId) {
+  if (voiceBusy || (targetInputId === 'chat-input' && chatProvider === 'llm-jp')) return;
+  voiceBusy = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     voiceChunks = [];
@@ -2661,6 +2688,7 @@ async function startVoiceRecording(btn, targetInputId) {
         console.error('Transcription failed:', e);
       }
 
+      voiceBusy = false;
       btn.classList.remove('transcribing');
       btn.textContent = '\u{1F3A4}';
     };
@@ -2669,6 +2697,7 @@ async function startVoiceRecording(btn, targetInputId) {
     btn.classList.add('recording');
     btn.textContent = '\u{23F9}';
   } catch (e) {
+    voiceBusy = false;
     console.error('Microphone access denied:', e);
   }
 }
