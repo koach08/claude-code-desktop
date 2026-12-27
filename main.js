@@ -748,7 +748,9 @@ ipcMain.handle('hub-save-config', async (_e, cfg) => {
   }
 });
 
+const localLLM = require('./api-server/local-llm');
 ipcMain.handle('hub-providers', async () => {
+  const local = await localLLM.status();
   const cfg = (() => {
     try {
       if (fs.existsSync(HUB_CONFIG_FILE)) {
@@ -760,11 +762,12 @@ ipcMain.handle('hub-providers', async () => {
   try {
     const headers = {};
     if (cfg.apiSecret) headers['Authorization'] = `Bearer ${cfg.apiSecret}`;
-    const res = await fetch(`${cfg.apiUrl}/providers`, { headers });
+    const res = await fetch(`${cfg.apiUrl}/providers`, { headers, signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error(`${res.status}`);
-    return await res.json();
+    return { ...await res.json(), 'llm-jp': local };
   } catch (e) {
-    return { error: e.message };
+    // Local selection must remain available if the remote Hub is offline.
+    return { error: e.message, 'llm-jp': local };
   }
 });
 
@@ -933,6 +936,19 @@ function releaseProfileLines() {
 ipcMain.handle('open-path', async (_e, { p }) => { try { shell.openPath(p); } catch (_) {} });
 
 ipcMain.handle('hub-chat', async (_e, { provider, model, messages, system, temperature }) => {
+  if (provider === 'llm-jp') {
+    const send = (channel, data) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, data);
+    };
+    try {
+      const content = await localLLM.chat({ model, messages, system });
+      send('hub-chat-chunk', { content });
+      send('hub-chat-done', {});
+    } catch (e) {
+      send('hub-chat-error', { error: e.message + ' 他のAIには送信していません。' });
+    }
+    return; // Never use the configured Hub URL or its API key for local inference.
+  }
   const cfg = (() => {
     try {
       if (fs.existsSync(HUB_CONFIG_FILE)) {
